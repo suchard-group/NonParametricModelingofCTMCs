@@ -1,0 +1,604 @@
+---
+title: "Benchmark Figures"
+author: "Filippo Monti"
+date: "`r format(Sys.Date(), '%Y-%m-%d')`"
+output:
+  pdf_document:
+    keep_tex: true
+    latex_engine: pdflatex
+    toc: yes
+    highlight: tango
+    df_print: kable
+fontsize: 11pt
+geometry: margin=1.2in
+editor_options:
+  markdown:
+    wrap: 72
+header-includes:
+  - \usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+  - \usepackage{bm}
+---
+::: hidden $$ \renewcommand{\bm}[1]{\boldsymbol{#1}} $$ :::
+
+```{r, setup, include=FALSE}
+set.seed(666)
+options(stringsAsFactors = FALSE)
+Sys.setlocale("LC_TIME", "C")
+
+stopifnot(requireNamespace("fs", quietly = TRUE))
+stopifnot(requireNamespace("rprojroot", quietly = TRUE))
+
+root <- rprojroot::find_root(
+  rprojroot::has_file(".git") |
+    rprojroot::has_dir("code")
+)
+
+R_path <- fs::path(root, "code", "R_code")
+sapply(file.path(R_path, c("R_libraries.R", "R_paths.R")), source)
+r_files <- list.files(path = R_functions_path, pattern = "\\.R$", full.names = TRUE, recursive = TRUE)
+r_files <- append(r_files, list.files(path = R_classes_path, pattern = "\\.R$", full.names = TRUE))
+for (r_file in r_files) source(r_file)
+save_plots = TRUE
+```
+
+# Gradient Benchmark Timing
+
+### Data
+
+```{r benchmark-data, message=FALSE}
+library(patchwork)
+
+max_K <- 256L
+
+method_levels <- c("torchtree", "treeflow", "PhyloGrad", "Exact", "Approximate")
+
+output_path <- "/Users/filippomonti/Desktop/suchard_lab/NonParametricModelingOfCTMCs/output"
+
+# ── Read CSVs ─────────────────────────────────────────────────────────────────
+beast_exact_raw  <- read_csv(file.path(output_path, "beast_exact.csv"),                    show_col_types = FALSE)
+beast_approx_raw <- read_csv(file.path(output_path, "beast_spectralStandardApprox.csv"), show_col_types = FALSE)
+python_raw       <- read_csv(file.path(output_path, "python_benchmarks.csv"),  show_col_types = FALSE)
+
+# ── Process BEAST data ────────────────────────────────────────────────────────
+process_beast <- function(df, method_name) {
+  df %>%
+    filter(K <= max_K) %>%
+    transmute(
+      method    = method_name,
+      N         = as.integer(N),
+      K         = as.integer(K),
+      regime    = regime,
+      median_s = p50_ms / 1e3,
+      sd_s     = sd_ms / 1e3
+    )
+}
+
+beast_exact_proc  <- process_beast(beast_exact_raw,  "Exact")
+beast_approx_proc <- process_beast(beast_approx_raw, "Approximate")
+
+# ── Process Python benchmarks ─────────────────────────────────────────────────
+python_proc <- python_raw %>%
+  filter(state_count <= max_K) %>%
+  mutate(
+    method = case_when(
+      str_starts(backend, "torchtree") ~ "torchtree",
+      str_starts(backend, "treeflow")  ~ "treeflow",
+      str_starts(backend, "phylograd") ~ "PhyloGrad",
+      TRUE                             ~ backend
+    ),
+    N         = as.integer(tip_count),
+    K         = as.integer(state_count),
+    regime    = q_regime,
+    median_s = median_seconds,
+    sd_s     = sd_seconds
+  ) %>%
+  select(method, N, K, regime, median_s, sd_s)
+
+# ── Build panel datasets ──────────────────────────────────────────────────────
+build_panel <- function(N_val, regime_val) {
+  bind_rows(
+    beast_exact_proc  %>% filter(N == N_val, regime == regime_val) %>% select(-N, -regime),
+    beast_approx_proc %>% filter(N == N_val, regime == regime_val) %>% select(-N, -regime),
+    python_proc       %>% filter(N == N_val, regime == regime_val) %>% select(-N, -regime)
+  ) %>%
+    filter(!is.na(method)) %>%
+    mutate(method = factor(method, levels = method_levels))
+}
+
+bench_col1_rev    <- build_panel(100,   "reversible")
+bench_col2_rev    <- build_panel(1000,  "reversible")
+bench_col3_rev    <- build_panel(10000, "reversible")
+bench_col1_nonrev <- build_panel(100,   "nonreversible")
+bench_col2_nonrev <- build_panel(1000,  "nonreversible")
+bench_col3_nonrev <- build_panel(10000, "nonreversible")
+
+# ── K^3 extrapolation for missing N=10000 torchtree/treeflow points ──────────
+add_extrap <- function(panel_data, all_Ks = c(8L, 16L, 32L, 64L, 128L, 256L)) {
+  panel_data <- panel_data %>% mutate(is_extrap = FALSE)
+  for (meth in unique(as.character(panel_data$method))) {
+    sub <- filter(panel_data, method == meth, !is_extrap)
+    if (nrow(sub) == 0) next
+    missing_Ks <- setdiff(all_Ks, sub$K)
+    if (length(missing_Ks) == 0) next
+    anchor <- tail(arrange(sub, K), 1)
+    for (k in missing_Ks) {
+      panel_data <- bind_rows(panel_data,
+        anchor %>% mutate(K = as.integer(k),
+                          median_s = median_s * (k / anchor$K)^3,
+                          sd_s     = sd_s     * (k / anchor$K)^3,
+                          is_extrap = TRUE))
+    }
+  }
+  arrange(panel_data, method, K)
+}
+
+bench_col1_rev    <- add_extrap(bench_col1_rev)
+bench_col2_rev    <- add_extrap(bench_col2_rev)
+bench_col3_rev    <- add_extrap(bench_col3_rev)
+bench_col1_nonrev <- add_extrap(bench_col1_nonrev)
+bench_col2_nonrev <- add_extrap(bench_col2_nonrev)
+bench_col3_nonrev <- add_extrap(bench_col3_nonrev)
+```
+
+### Figure
+
+```{r benchmark-figure, fig.width=10, fig.height=8}
+library(grid)
+loadCmuFonts()
+
+fnt   <- "CMU Serif"
+fsz   <- 10
+fszT  <- 12
+
+method_cols <- c(
+  "Exact"       = "#2F67B1",
+  "Approximate" = "#2F67B1",
+  "torchtree"   = "#9B4356",
+  "treeflow"    = "#D67C2F",
+  "PhyloGrad"   = "#D4960A"
+)
+method_shps  <- c(Exact = 16L, Approximate = 16L, torchtree = 16L, treeflow = 16L, PhyloGrad = 16L)
+method_alpha <- c(Exact = 1, Approximate = 0.5, torchtree = 1, treeflow = 1, PhyloGrad = 1)
+method_lty   <- c(Exact = "solid", Approximate = "solid", torchtree = "dashed", treeflow = "dashed", PhyloGrad = "dashed")
+method_lw    <- c(Exact = 1, Approximate = 0.8, torchtree = 0.5, treeflow = 0.5, PhyloGrad = 0.5)
+ref_Ks <- c(8, 16, 32, 64, 128, 256)
+
+make_ref_lines <- function(data, regime) {
+  ref_shift <- 1.0
+  if (!"is_extrap" %in% names(data)) data <- data %>% mutate(is_extrap = FALSE)
+  get_anchor <- function(meth) {
+    sub <- dplyr::filter(data, method == meth, K == 128L, !is_extrap)
+    if (nrow(sub) > 0) return(list(val = sub$median_s[1], K = 128L))
+    sub2 <- dplyr::filter(data, method == meth, !is_extrap) %>% arrange(K)
+    if (nrow(sub2) == 0) return(NULL)
+    last <- tail(sub2, 1)
+    list(val = last$median_s[1], K = as.integer(last$K[1]))
+  }
+  k3_meth <- if (regime == "reversible") "PhyloGrad" else "torchtree"
+  ea  <- get_anchor("Exact")
+  k3  <- get_anchor(k3_meth)
+  ref_df <- tibble()
+  if (!is.null(ea))
+    ref_df <- bind_rows(ref_df,
+      tibble(K = ref_Ks, ref = "K^2", value = ref_shift * ea$val * (ref_Ks / ea$K)^2))
+  if (!is.null(k3))
+    ref_df <- bind_rows(ref_df,
+      tibble(K = ref_Ks, ref = "K^3", value = ref_shift * k3$val * (ref_Ks / k3$K)^3))
+  ref_df
+}
+
+bench_panel <- function(data, methods, x_title = FALSE, show_ref = TRUE,
+                        regime = "reversible", hline_y = NULL, hline_from_left = FALSE,
+                        hline_y2 = NULL, hline_from_left2 = FALSE,
+                        hline_y3 = NULL, hline_from_left3 = FALSE) {
+  if (!"is_extrap" %in% names(data)) data <- data %>% mutate(is_extrap = FALSE)
+  d      <- filter(data, method %in% methods) %>%
+              mutate(method = factor(method, levels = methods))
+  d_real <- filter(d, !is_extrap)
+  d_fake <- filter(d, is_extrap)
+  ref_df <- if (show_ref) make_ref_lines(data, regime) else tibble()
+  p <- ggplot(d_real, aes(K, median_s, colour = method, shape = method,
+                          alpha = method, linetype = method, linewidth = method))
+  # if (show_ref && nrow(ref_df) > 0) {
+  #   p <- p +
+  #     geom_line(data = ref_df, aes(x = K, y = value, group = ref),
+  #               colour = "grey55", linewidth = 0.4, linetype = "dotted",
+  #               inherit.aes = FALSE) +
+  #     geom_text(data = dplyr::filter(ref_df, K == 256),
+  #               aes(x = K, y = value, label = ref),
+  #               colour = "grey10", size = 3.2, family = fnt,
+  #               hjust = -0.5, inherit.aes = FALSE, parse = TRUE)
+  # }
+  draw_hline <- function(p, y, from_left) {
+    if (from_left)
+      p + geom_hline(yintercept = y, colour = "grey20", linewidth = 0.35, alpha = 0.5, linetype = "twodash")
+    else
+      p + annotate("segment", x = 8, xend = Inf, y = y, yend = y,
+                   colour = "grey20", linewidth = 0.35, alpha = 0.5, linetype = "twodash")
+  }
+  if (!is.null(hline_y))  p <- draw_hline(p, hline_y,  hline_from_left)
+  if (!is.null(hline_y2)) p <- draw_hline(p, hline_y2, hline_from_left2)
+  if (!is.null(hline_y3)) p <- draw_hline(p, hline_y3, hline_from_left3)
+  p <- p +
+    # geom_errorbar(
+    #   aes(ymin = pmax(median_s - sd_s, 5e-6), ymax = median_s + sd_s),
+    #   width = 0.06, linewidth = 0.35, alpha = 0.6
+    # ) +
+    geom_line(linewidth = 0.7) +
+    geom_point(
+      data = d_real,
+      aes(x = K, y = median_s),
+      inherit.aes = FALSE,
+      colour = "white",
+      alpha = 1,
+      size = 1.9,
+      stroke = 0
+    ) +
+    geom_point(size = 1.9) +
+    scale_x_continuous(
+      trans  = "log2",
+      breaks = c(8, 16, 32, 64, 128, 256),
+      labels = as.character(c(8, 16, 32, 64, 128, 256)),
+      expand = expansion(mult = c(0.05, 0.14))
+    ) +
+    scale_y_log10(
+      breaks = 10^(-4:6),
+      labels = function(x) {
+        pow <- log10(x)
+        ifelse(pow %% 2 == 0,
+               scales::math_format(10^.x)(pow),
+               "")
+      },
+      minor_breaks = NULL
+    ) +
+    # scale_y_log10(
+    #   breaks       = 10^(-4:6),
+    #   labels       = scales::trans_format("log10", scales::math_format(10^.x)),
+    #   minor_breaks = NULL
+    # ) +
+    coord_cartesian(ylim = c(2.5e-4, 10^5.5)) +
+    scale_colour_manual(values = method_cols[methods], name = NULL) +
+    scale_shape_manual(values  = method_shps[methods],  name = NULL) +
+    scale_alpha_manual(values  = method_alpha[methods],  name = NULL) +
+    scale_linetype_manual(values = method_lty[methods], name = NULL) +
+    scale_linewidth_manual(values = method_lw[methods], name = NULL) +
+    labs(x = if (x_title) "K" else NULL, y = NULL) +
+    theme_classic(base_size = fszT, base_family = fnt) +
+    theme(
+      aspect.ratio           = 1,
+      panel.border           = element_rect(color = "black", fill = NA, linewidth = 0.5),
+      panel.grid.major.y     = element_line(color = "grey93", linetype = "33", linewidth = 0.4),
+      panel.grid.major.x     = element_blank(),
+      panel.grid.minor       = element_blank(),
+      axis.line              = element_blank(),
+      axis.ticks             = element_line(linewidth = 0.3),
+      axis.text              = element_text(size = fsz,  family = fnt, color = "black"),
+      axis.title             = element_text(size = fszT, family = fnt, color = "black"),
+      plot.margin            = margin(-2, 4, -2, 1, "pt"),
+      legend.position        = "none"
+    )
+  if (nrow(d_fake) > 0) {
+    extrap_methods <- unique(as.character(d_fake$method))
+    d_bridge <- bind_rows(lapply(extrap_methods, function(meth) {
+      last_real <- filter(d_real, method == meth) %>% arrange(K) %>% tail(1)
+      fake_meth <- filter(d_fake, method == meth) %>% arrange(K)
+      bind_rows(last_real, fake_meth)
+    }))
+    p <- p +
+      geom_line(data = d_bridge,
+                aes(x = K, y = median_s, colour = method,
+                    linetype = method, linewidth = method),
+                alpha = 0.6, inherit.aes = FALSE) +
+      geom_point(data = d_fake,
+                 aes(x = K, y = median_s),
+                 inherit.aes = FALSE,
+                 colour = "white", alpha = 0.6, size = 1.9, stroke = 0) +
+      geom_point(data = d_fake,
+                 aes(x = K, y = median_s, colour = method, shape = method),
+                 alpha = 0.6, size = 1.9, inherit.aes = FALSE)
+  }
+  if (show_ref && nrow(ref_df) > 0) {
+    p <- p +
+      geom_line(data = ref_df, aes(x = K, y = value, group = ref),
+                colour = "black", linewidth = 0.4, linetype = "dotted",
+                inherit.aes = FALSE) +
+      geom_text(data = dplyr::filter(ref_df, K == 256),
+                aes(x = K / 1.01, y = value / 1.02, label = ref),
+                colour = "grey10", size = 3.2, family = fnt,
+                hjust = -0.5, inherit.aes = FALSE, parse = TRUE)
+  }
+  add_speedup_arrow <- function(p, slow_row, fast_row, k_val) {
+    y_from <- slow_row$median_s[1] / 1.3
+    y_to   <- fast_row$median_s[1] * 1.5
+    y_mid  <- (y_from^0.7) * (y_to^0.3) #sqrt(y_from * y_to)
+    ratio  <- round(slow_row$median_s[1] / fast_row$median_s[1])
+    p + annotate(
+      "segment",
+      x = k_val, xend = k_val, y = y_from, yend = y_to,
+      colour = "black", linewidth = 0.3,
+      arrow = arrow(type = "open", length = unit(0.05, "inches"))
+    ) + annotate(
+      "text",
+      x = k_val * 1.08, y = y_mid,
+      label = paste0(ratio, "x"),
+      hjust = 0, vjust = 0.5,
+      size = 3.2, family = fnt, colour = "black"
+    )
+  }
+  for (k_val in c(32L, 128L)) {
+    if (regime == "nonreversible") {
+      tt_row <- dplyr::filter(d_real, method == "torchtree", K == k_val)
+      if (nrow(tt_row) == 0) tt_row <- dplyr::filter(d_fake, method == "torchtree", K == k_val)
+      ex_row <- dplyr::filter(d_real, method == "Exact", K == k_val)
+      if (nrow(tt_row) > 0 && nrow(ex_row) > 0)
+        p <- add_speedup_arrow(p, tt_row, ex_row, k_val)
+    }
+    if (regime == "reversible") {
+      pg_row <- dplyr::filter(d_real, method == "PhyloGrad", K == k_val)
+      if (nrow(pg_row) == 0) pg_row <- dplyr::filter(d_fake, method == "PhyloGrad", K == k_val)
+      ex_row <- dplyr::filter(d_real, method == "Exact", K == k_val)
+      if (nrow(pg_row) > 0 && nrow(ex_row) > 0)
+        p <- add_speedup_arrow(p, pg_row, ex_row, k_val)
+    }
+  }
+  p
+}
+
+# ── Shared y-axis label ───────────────────────────────────────────────────────
+y_lab <- wrap_elements(
+  grid::textGrob("Time (s)", rot = 90,
+                 gp = grid::gpar(fontsize = fszT, fontfamily = fnt))
+)
+
+# ── Row / column label helpers ────────────────────────────────────────────────
+rl <- function(lab) {
+  ggplot() +
+    annotate("text", x = 0.5, y = 0.5, label = lab,
+             angle = 90, size = 4, fontface = "bold",
+             family = fnt, hjust = 0.5) +
+    theme_void()
+}
+cl <- function(lab) {
+  wrap_elements(
+    full = grid::textGrob(
+      lab,
+      y = grid::unit(0.06, "npc"),
+      just = c("centre", "bottom"),
+      gp = grid::gpar(
+        fontsize = fszT,
+        fontfamily = fnt,
+        fontface = "bold"
+      )
+    )
+  )
+}
+
+# ── Shared 2-column legend ────────────────────────────────────────────────────
+# c1x <- 0.10; c2x <- 0.43
+# seg <- 0.025; gap <- 0.018
+# 
+# leg_df <- tibble(
+#   method = factor(
+#     c("Exact", "Approximate", "torchtree", "treeflow", "PhyloGrad"),
+#     levels = names(method_cols)
+#   ),
+#   label  = c("Exact", "Approximate", "torchtree", "treeflow", "PhyloGrad (only reversible)"),
+#   x_seg0 = c(c1x, c1x, c2x, c2x, c2x),
+#   x_pt   = c(c1x, c1x, c2x, c2x, c2x) + seg / 2,
+#   x_lab  = c(c1x, c1x, c2x, c2x, c2x) + seg + gap,
+#   y      = c(1.5,  0.5,  2.0,  1.0,  0.0)
+# )
+# leg_titles <- tibble(
+#   label = c("Proposed methods", "Benchmarks"),
+#   x     = c(c1x, c2x),
+#   y     = c(2.9, 2.9)
+# )
+# leg_panel <- ggplot(leg_df) +
+#   geom_text(data = leg_titles, aes(x = x, y = y, label = label),
+#             hjust = 0, size = 3.5, family = fnt, fontface = "bold",
+#             colour = "grey10", inherit.aes = FALSE) +
+#   geom_segment(aes(x = x_seg0, xend = x_seg0 + seg,
+#                    y = y, yend = y,
+#                    colour = method,
+#                    alpha = method,
+#                    linetype = method),
+#                linewidth = 0.8,
+#                show.legend = FALSE) +
+#   geom_text(aes(x = x_lab, y = y, label = label),
+#             hjust = 0, size = 3.5, family = fnt, colour = "grey20") +
+#   scale_colour_manual(values = method_cols) +
+#   scale_alpha_manual(values = method_alpha) +
+#   scale_linetype_manual(values = method_lty) +
+#   scale_x_continuous(limits = c(0, 0.75)) +
+#   scale_y_continuous(limits = c(-0.5, 3.3)) +
+#   theme_void() +
+#   theme(legend.position = "none")
+
+c1x <- 0.10
+c2x <- 0.40
+c3x <- 0.75
+
+seg <- 0.025
+gap <- 0.018
+
+method_ltyLegend   <- c(Exact = "solid", Approximate = "solid", torchtree = "32", treeflow = "32", PhyloGrad = "32")
+
+leg_df <- tibble(
+  method = factor(
+    c("Exact", "Approximate", "torchtree", "treeflow", "PhyloGrad"),
+    levels = names(method_cols)
+  ),
+  label  = c("Exact", "Approximate", "torchtree", "treeflow", "PhyloGrad (only reversible)"),
+  x_seg0 = c(c1x, c1x, c2x, c2x, c2x),
+  x_lab  = c(c1x, c1x, c2x, c2x, c2x) + seg + gap,
+  y      = c(1.5, 0.5, 1.8, 0.8, -0.2)
+)
+
+ref_df <- tibble(
+  label  = c("O(K^'*')", "Exact~(K==8)"),
+  x_seg0 = c(c3x, c3x),
+  x_lab  = c(c3x, c3x) + seg + gap,
+  y      = c(1.5, 0.5)
+)
+
+leg_titles <- tibble(
+  label = c("Proposed methods", "Benchmarks", "References"),
+  x     = c(c1x, c2x, c3x),
+  y     = c(2.9, 2.9, 2.9)
+)
+
+leg_panel <- ggplot() +
+  geom_text(
+    data = leg_titles,
+    aes(x = x, y = y, label = label),
+    hjust = 0, size = 3.5, family = fnt, fontface = "bold",
+    colour = "grey10", inherit.aes = FALSE
+  ) +
+  geom_segment(
+    data = leg_df,
+    aes(x = x_seg0, xend = x_seg0 + seg,
+        y = y, yend = y,
+        colour = method,
+        alpha = method,
+        linetype = method),
+    linewidth = 0.8,
+    show.legend = FALSE,
+    inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = leg_df,
+    aes(x = x_lab, y = y, label = label),
+    hjust = 0, size = 3.5, family = fnt, colour = "grey20",
+    inherit.aes = FALSE
+  ) +
+
+  # Reference: O(K^*)
+  geom_segment(
+    data = ref_df[1, ],
+    aes(x = x_seg0, xend = x_seg0 + seg,
+        y = y, yend = y),
+    colour = "black",
+    linewidth = 0.6,
+    linetype = "12",
+    alpha = 1,
+    show.legend = FALSE,
+    inherit.aes = FALSE
+  ) +
+
+  # Reference: O(N)
+  geom_segment(
+    data = ref_df[2, ],
+    aes(x = x_seg0, xend = x_seg0 + 0.020, #seg,
+        y = y, yend = y),
+    colour = "black",
+    linewidth = 0.4,
+    linetype = "twodash",
+    alpha = 0.5,
+    show.legend = FALSE,
+    inherit.aes = FALSE
+  ) +
+
+  geom_text(
+    data = ref_df,
+    aes(x = x_lab, y = y, label = label),
+    hjust = 0, size = 3.5, family = fnt, colour = "grey20",
+    inherit.aes = FALSE, parse = TRUE
+  ) +
+  scale_colour_manual(values = method_cols) +
+  scale_alpha_manual(values = method_alpha) +
+  scale_linetype_manual(values = method_ltyLegend) +
+  scale_x_continuous(limits = c(0, 0.95)) +
+  scale_y_continuous(limits = c(-0.5, 3.3)) +
+  theme_void() +
+  theme(legend.position = "none")
+
+
+
+# ── Panels ────────────────────────────────────────────────────────────────────
+real    <- c("torchtree", "treeflow", "PhyloGrad", "Approximate", "Exact")
+complex <- c("torchtree", "treeflow", "Approximate", "Exact")
+
+# y-value of Exact at K=8 in col1 (N=100), shared across all columns per row
+ref_y_rev    <- bench_col1_rev    %>% filter(method == "Exact", K == 8L) %>% pull(median_s) %>% first()
+ref_y_nonrev <- bench_col1_nonrev %>% filter(method == "Exact", K == 8L) %>% pull(median_s) %>% first()
+
+# y-value of Exact at K=8 in col2 (N=1,000), shared with col3 per row
+ref_y2_rev    <- bench_col2_rev    %>% filter(method == "Exact", K == 8L) %>% pull(median_s) %>% first()
+ref_y2_nonrev <- bench_col2_nonrev %>% filter(method == "Exact", K == 8L) %>% pull(median_s) %>% first()
+
+# y-value of Exact at K=8 in col3 (N=10,000), used only in col3
+ref_y3_rev    <- bench_col3_rev    %>% filter(method == "Exact", K == 8L) %>% pull(median_s) %>% first()
+ref_y3_nonrev <- bench_col3_nonrev %>% filter(method == "Exact", K == 8L) %>% pull(median_s) %>% first()
+
+p11 <- bench_panel(bench_col1_rev,    real,    x_title = FALSE, regime = "reversible",    hline_y = ref_y_rev,    hline_from_left = FALSE)
+p12 <- bench_panel(bench_col2_rev,    real,    x_title = FALSE, regime = "reversible",    hline_y = ref_y_rev,    hline_from_left = TRUE,  hline_y2 = ref_y2_rev,    hline_from_left2 = FALSE)
+p13 <- bench_panel(bench_col3_rev,    real,    x_title = FALSE, regime = "reversible",    hline_y = ref_y_rev,    hline_from_left = TRUE,  hline_y2 = ref_y2_rev,    hline_from_left2 = TRUE,  hline_y3 = ref_y3_rev,    hline_from_left3 = FALSE)
+p21 <- bench_panel(bench_col1_nonrev, complex, x_title = FALSE,  regime = "nonreversible", hline_y = ref_y_nonrev, hline_from_left = FALSE)
+p22 <- bench_panel(bench_col2_nonrev, complex, x_title = FALSE,  regime = "nonreversible", hline_y = ref_y_nonrev, hline_from_left = TRUE,  hline_y2 = ref_y2_nonrev, hline_from_left2 = FALSE)
+p23 <- bench_panel(bench_col3_nonrev, complex, x_title = FALSE,  regime = "nonreversible", hline_y = ref_y_nonrev, hline_from_left = TRUE,  hline_y2 = ref_y2_nonrev, hline_from_left2 = TRUE,  hline_y3 = ref_y3_nonrev, hline_from_left3 = FALSE)
+top_title_theme <- theme(
+  plot.title = element_text(
+    hjust = 0.5,
+    size = fszT,
+    family = fnt,
+    face = "bold",
+    margin = margin(0, 0, 1, 0, "pt")
+  )
+)
+
+p11 <- p11 + labs(title = "N = 100")   + top_title_theme
+p12 <- p12 + labs(title = "N = 1,000") + top_title_theme
+p13 <- p13 + labs(title = "N = 10,000") + top_title_theme
+
+x_lab <- wrap_elements(
+  full = grid::textGrob(
+    "Number of states (K)",
+    y = grid::unit(1, "npc"),
+    just = c("centre", "top"),
+    gp = grid::gpar(fontsize = fszT, fontfamily = fnt)
+  )
+)
+
+bench_fig <- wrap_plots(
+  y_lab,                # A
+  rl("Reversible"),     # B
+  p11, p12, p13,        # C D E
+
+  rl("Non-reversible"), # F
+  p21, p22, p23,        # G H I
+
+  plot_spacer(),        # J
+  x_lab,                # K
+
+  plot_spacer(),        # L
+  leg_panel,            # M
+
+  design = "
+ABCDE
+AFGHI
+#JKKK
+#LMMM
+",
+  widths  = c(0.06, 0.05, 1, 1, 1),
+  heights = c(1, 1, 0.05, 0.22)
+)
+bench_fig
+```
+
+```{r benchmark-save}
+if (save_plots) {
+  ggsave(
+    filename = paste0(output_figures_path, "gradientBenchmark.pdf"),
+    plot     = bench_fig,
+    width    = 10, height = 8, dpi = 300
+  )
+}
+```
+```{r}
+output_temp <- "/Users/filippomonti/Desktop/npctmcResub/npCTMC/manuscript/inputs/"
+  ggsave(
+    filename = paste0(output_temp, "gradientBenchmark.pdf"),
+    plot     = bench_fig,
+    width    = 10, height = 8, dpi = 300
+  )
+```
