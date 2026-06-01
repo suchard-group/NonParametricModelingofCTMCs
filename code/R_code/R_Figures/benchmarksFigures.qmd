@@ -427,7 +427,7 @@ c3x <- 0.75
 
 seg <- 0.025
 gap <- 0.018
-big_o_tail_gap <- 0.02
+big_o_tail_gap <- 0.016
 
 method_ltyLegend   <- c(Exact = "solid", Approximate = "solid", torchtree = "32", treeflow = "32", PhyloGrad = "32")
 
@@ -443,7 +443,7 @@ leg_df <- tibble(
 )
 
 ref_df <- tibble(
-  label  = c("italic(group('(', K^'*', ')'))", "plain(Exact)~(italic(K)==8)"),
+  label  = c("italic(\"(K\"^\"*\"*\")\")", "plain(Exact)~(italic(K)==8)"),
   x_seg0 = c(c3x, c3x),
   x_lab  = c(c3x, c3x) + seg + gap,
   x_tail = c(c3x + seg + gap + big_o_tail_gap, c3x + seg + gap),
@@ -517,7 +517,7 @@ leg_panel <- ggplot() +
   geom_text(
     data = ref_df[1, ],
     aes(x = x_tail, y = y, label = label),
-    hjust = 0, size = 3.5, family = "lmmath", colour = "grey20",
+    hjust = 0, size = 3.5, family = fnt, colour = "grey20",
     inherit.aes = FALSE, parse = TRUE
   ) +
   geom_text(
