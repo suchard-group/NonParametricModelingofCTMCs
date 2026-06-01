@@ -180,10 +180,10 @@ make_ref_lines <- function(data, regime) {
   ref_df <- tibble()
   if (!is.null(ea))
     ref_df <- bind_rows(ref_df,
-      tibble(K = ref_Ks, ref = "K^2", value = ref_shift * ea$val * (ref_Ks / ea$K)^2))
+      tibble(K = ref_Ks, ref = "italic(K)^2", value = ref_shift * ea$val * (ref_Ks / ea$K)^2))
   if (!is.null(k3))
     ref_df <- bind_rows(ref_df,
-      tibble(K = ref_Ks, ref = "K^3", value = ref_shift * k3$val * (ref_Ks / k3$K)^3))
+      tibble(K = ref_Ks, ref = "italic(K)^3", value = ref_shift * k3$val * (ref_Ks / k3$K)^3))
   ref_df
 }
 
@@ -262,7 +262,7 @@ bench_panel <- function(data, methods, x_title = FALSE, show_ref = TRUE,
     scale_alpha_manual(values  = method_alpha[methods],  name = NULL) +
     scale_linetype_manual(values = method_lty[methods], name = NULL) +
     scale_linewidth_manual(values = method_lw[methods], name = NULL) +
-    labs(x = if (x_title) "K" else NULL, y = NULL) +
+    labs(x = if (x_title) expression(italic(K)) else NULL, y = NULL) +
     theme_classic(base_size = fszT, base_family = fnt) +
     theme(
       aspect.ratio           = 1,
@@ -307,7 +307,9 @@ bench_panel <- function(data, methods, x_title = FALSE, show_ref = TRUE,
                 colour = "grey10", size = 3.2, family = fnt,
                 hjust = -0.5, inherit.aes = FALSE, parse = TRUE)
   }
-  add_speedup_arrow <- function(p, slow_row, fast_row, k_val) {
+  add_speedup_arrow <- function(p, slow_row, fast_row, k_val,
+                                label_x_mult = 1.08, label_y_mult = 1,
+                                label_hjust = 0) {
     y_from <- slow_row$median_s[1] / 1.3
     y_to   <- fast_row$median_s[1] * 1.5
     y_mid  <- (y_from^0.7) * (y_to^0.3) #sqrt(y_from * y_to)
@@ -319,9 +321,9 @@ bench_panel <- function(data, methods, x_title = FALSE, show_ref = TRUE,
       arrow = arrow(type = "open", length = unit(0.05, "inches"))
     ) + annotate(
       "text",
-      x = k_val * 1.08, y = y_mid,
+      x = k_val * label_x_mult, y = y_mid * label_y_mult,
       label = paste0(ratio, "x"),
-      hjust = 0, vjust = 0.5,
+      hjust = label_hjust, vjust = 0.5,
       size = 3.2, family = fnt, colour = "black"
     )
   }
@@ -338,7 +340,12 @@ bench_panel <- function(data, methods, x_title = FALSE, show_ref = TRUE,
       if (nrow(pg_row) == 0) pg_row <- dplyr::filter(d_fake, method == "PhyloGrad", K == k_val)
       ex_row <- dplyr::filter(d_real, method == "Exact", K == k_val)
       if (nrow(pg_row) > 0 && nrow(ex_row) > 0)
-        p <- add_speedup_arrow(p, pg_row, ex_row, k_val)
+        p <- add_speedup_arrow(
+          p, pg_row, ex_row, k_val,
+          label_x_mult = if (k_val == 32L) 0.9 else 1.08,
+          label_y_mult = if (k_val == 32L) 4.9 else 1,
+          label_hjust = if (k_val == 32L) 0 else 0
+        )
     }
   }
   p
@@ -420,6 +427,7 @@ c3x <- 0.75
 
 seg <- 0.025
 gap <- 0.018
+big_o_tail_gap <- 0.02
 
 method_ltyLegend   <- c(Exact = "solid", Approximate = "solid", torchtree = "32", treeflow = "32", PhyloGrad = "32")
 
@@ -435,9 +443,10 @@ leg_df <- tibble(
 )
 
 ref_df <- tibble(
-  label  = c("O(K^'*')", "Exact~(K==8)"),
+  label  = c("italic(group('(', K^'*', ')'))", "plain(Exact)~(italic(K)==8)"),
   x_seg0 = c(c3x, c3x),
   x_lab  = c(c3x, c3x) + seg + gap,
+  x_tail = c(c3x + seg + gap + big_o_tail_gap, c3x + seg + gap),
   y      = c(1.5, 0.5)
 )
 
@@ -499,8 +508,21 @@ leg_panel <- ggplot() +
   ) +
 
   geom_text(
-    data = ref_df,
-    aes(x = x_lab, y = y, label = label),
+    data = ref_df[1, ],
+    aes(x = x_lab, y = y),
+    label = "𝒪",
+    hjust = 0, size = 4.8, family = "lmmath", fontface = "italic",
+    colour = "grey20", inherit.aes = FALSE
+  ) +
+  geom_text(
+    data = ref_df[1, ],
+    aes(x = x_tail, y = y, label = label),
+    hjust = 0, size = 3.5, family = "lmmath", colour = "grey20",
+    inherit.aes = FALSE, parse = TRUE
+  ) +
+  geom_text(
+    data = ref_df[2, ],
+    aes(x = x_tail, y = y, label = label),
     hjust = 0, size = 3.5, family = fnt, colour = "grey20",
     inherit.aes = FALSE, parse = TRUE
   ) +
@@ -536,6 +558,9 @@ p13 <- bench_panel(bench_col3_rev,    real,    x_title = FALSE, regime = "revers
 p21 <- bench_panel(bench_col1_nonrev, complex, x_title = FALSE,  regime = "nonreversible", hline_y = ref_y_nonrev, hline_from_left = FALSE)
 p22 <- bench_panel(bench_col2_nonrev, complex, x_title = FALSE,  regime = "nonreversible", hline_y = ref_y_nonrev, hline_from_left = TRUE,  hline_y2 = ref_y2_nonrev, hline_from_left2 = FALSE)
 p23 <- bench_panel(bench_col3_nonrev, complex, x_title = FALSE,  regime = "nonreversible", hline_y = ref_y_nonrev, hline_from_left = TRUE,  hline_y2 = ref_y2_nonrev, hline_from_left2 = TRUE,  hline_y3 = ref_y3_nonrev, hline_from_left3 = FALSE)
+math_N_label <- function(n) {
+  as.expression(bquote(bolditalic(N) == bold(.(format(n, big.mark = ",")))))
+}
 top_title_theme <- theme(
   plot.title = element_text(
     hjust = 0.5,
@@ -546,13 +571,13 @@ top_title_theme <- theme(
   )
 )
 
-p11 <- p11 + labs(title = "N = 100")   + top_title_theme
-p12 <- p12 + labs(title = "N = 1,000") + top_title_theme
-p13 <- p13 + labs(title = "N = 10,000") + top_title_theme
+p11 <- p11 + labs(title = math_N_label(100)) + top_title_theme
+p12 <- p12 + labs(title = math_N_label(1000)) + top_title_theme
+p13 <- p13 + labs(title = math_N_label(10000)) + top_title_theme
 
 x_lab <- wrap_elements(
   full = grid::textGrob(
-    "Number of states (K)",
+    expression("Number of states (" * italic(K) * ")"),
     y = grid::unit(1, "npc"),
     just = c("centre", "top"),
     gp = grid::gpar(fontsize = fszT, fontfamily = fnt)
