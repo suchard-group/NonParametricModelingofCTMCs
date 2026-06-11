@@ -40,6 +40,9 @@ This folder contains the R scripts used to analyze the log files and generate th
 
 - **`R_classes/`** and **`R_functions/`** - Contain the R classes and functions used by the Quarto documents. These are sourced automatically if the directory structure is preserved.
 
+### `code/benchmarks/`
+This folder contains the local replication protocol and scripts for the gradient timing benchmark and the exact/approximate simulation diagnostics. See [`code/benchmarks/BENCHMARK_REPLICATION.md`](code/benchmarks/BENCHMARK_REPLICATION.md) for the full benchmark replication procedure.
+
 ---
 
 ## ⚙️ Requirements
@@ -158,6 +161,10 @@ More information is available at: https://github.com/beagle-dev/beagle-lib
 ---
 ## 🧪 Reproducing the Analyses
 
+### Gradient Benchmarks
+
+The gradient timing benchmark and the supplemental exact/approximate simulation diagnostics are documented separately in [`code/benchmarks/BENCHMARK_REPLICATION.md`](code/benchmarks/BENCHMARK_REPLICATION.md). Generated timing CSVs, MCMC logs, and generated BEAST XML grids are excluded from version control.
+
 ### 🧬 Simulation
 
 Generate log files for the **log-linear** and **Gaussian process** models.
@@ -256,4 +263,3 @@ If you use this repository, please cite:
 
 This repository is released under the LGPL v2.1 License:  
 https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
-

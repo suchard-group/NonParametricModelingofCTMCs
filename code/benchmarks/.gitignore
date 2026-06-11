@@ -1,0 +1,22 @@
+# Generated benchmark outputs are intentionally not published.
+results/
+**/results/
+beast/generated_xml/
+task_*/
+**/task_*/
+*.csv
+*.metadata.json
+*.log
+*.out
+*.pdf
+*.trees
+*.citations.txt
+
+# Local dependency/vendor trees and Python bytecode.
+.deps/
+**/.deps/
+__pycache__/
+**/__pycache__/
+
+# Cluster-specific helpers kept locally but not published.
+private_hoffman2/

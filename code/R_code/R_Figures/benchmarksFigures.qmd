@@ -52,15 +52,38 @@ max_K <- 256L
 
 method_levels <- c("torchtree", "treeflow", "PhyloGrad", "Exact", "Approximate")
 
-output_path <- "/Users/filippomonti/Desktop/suchard_lab/NonParametricModelingOfCTMCs/output"
+benchmark_results_dir <- Sys.getenv(
+  "NPCTMC_BENCHMARK_RESULTS_DIR",
+  unset = fs::path(root, "code", "benchmarks", "results")
+)
+
+required_benchmark_files <- c(
+  "beast_exact.csv",
+  "beast_spectralStandardApprox.csv",
+  "python_benchmarks.csv"
+)
+missing_benchmark_files <- required_benchmark_files[
+  !file.exists(fs::path(benchmark_results_dir, required_benchmark_files))
+]
+if (length(missing_benchmark_files) > 0) {
+  stop(
+    "Missing benchmark result CSVs in ", benchmark_results_dir, ": ",
+    paste(missing_benchmark_files, collapse = ", "),
+    ". See code/benchmarks/BENCHMARK_REPLICATION.md to regenerate them.",
+    call. = FALSE
+  )
+}
 
 # ── Read CSVs ─────────────────────────────────────────────────────────────────
-beast_exact_raw  <- read_csv(file.path(output_path, "beast_exact.csv"),                    show_col_types = FALSE)
-beast_approx_raw <- read_csv(file.path(output_path, "beast_spectralStandardApprox.csv"), show_col_types = FALSE)
-python_raw       <- read_csv(file.path(output_path, "python_benchmarks.csv"),  show_col_types = FALSE)
+beast_exact_raw  <- read_csv(fs::path(benchmark_results_dir, "beast_exact.csv"), show_col_types = FALSE)
+beast_approx_raw <- read_csv(fs::path(benchmark_results_dir, "beast_spectralStandardApprox.csv"), show_col_types = FALSE)
+python_raw       <- read_csv(fs::path(benchmark_results_dir, "python_benchmarks.csv"), show_col_types = FALSE)
 
 # ── Process BEAST data ────────────────────────────────────────────────────────
 process_beast <- function(df, method_name) {
+  if ("benchmark_type" %in% names(df)) {
+    df <- df %>% filter(benchmark_type == "dirty")
+  }
   df %>%
     filter(K <= max_K) %>%
     transmute(
@@ -613,17 +636,9 @@ bench_fig
 ```{r benchmark-save}
 if (save_plots) {
   ggsave(
-    filename = paste0(output_figures_path, "gradientBenchmark.pdf"),
+    filename = fs::path(output_figures_path, "gradientBenchmark.pdf"),
     plot     = bench_fig,
     width    = 10, height = 8, dpi = 300
   )
 }
-```
-```{r}
-output_temp <- "/Users/filippomonti/Desktop/npctmcResub/npCTMC/manuscript/inputs/"
-  ggsave(
-    filename = paste0(output_temp, "gradientBenchmark.pdf"),
-    plot     = bench_fig,
-    width    = 10, height = 8, dpi = 300
-  )
 ```
