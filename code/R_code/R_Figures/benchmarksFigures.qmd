@@ -459,7 +459,7 @@ leg_df <- tibble(
     c("Exact", "Approximate", "torchtree", "treeflow", "PhyloGrad"),
     levels = names(method_cols)
   ),
-  label  = c("Exact", "Approximate", "torchtree", "treeflow", "PhyloGrad (only reversible)"),
+  label  = c("Exact", "Approximate", "autodiff (torchtree)", "autodiff (treeflow)", "PhyloGrad (only reversible)"),
   x_seg0 = c(c1x, c1x, c2x, c2x, c2x),
   x_lab  = c(c1x, c1x, c2x, c2x, c2x) + seg + gap,
   y      = c(1.5, 0.5, 1.8, 0.8, -0.2)
