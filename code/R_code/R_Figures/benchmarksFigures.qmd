@@ -459,7 +459,7 @@ leg_df <- tibble(
     c("Exact", "Approximate", "torchtree", "treeflow", "PhyloGrad"),
     levels = names(method_cols)
   ),
-  label  = c("Exact", "Approximate", "autodiff (torchtree)", "autodiff (treeflow)", "PhyloGrad (only reversible)"),
+  label  = c("Exact", "Approximate", "Autodiff (torchtree)", "Autodiff (treeflow)", "PhyloGrad (only reversible)"),
   x_seg0 = c(c1x, c1x, c2x, c2x, c2x),
   x_lab  = c(c1x, c1x, c2x, c2x, c2x) + seg + gap,
   y      = c(1.5, 0.5, 1.8, 0.8, -0.2)
@@ -474,7 +474,7 @@ ref_df <- tibble(
 )
 
 leg_titles <- tibble(
-  label = c("Proposed methods", "Benchmarks", "References"),
+  label = c("Proposed methods", "Benchmarks", "Scaling guides"),
   x     = c(c1x, c2x, c3x),
   y     = c(2.9, 2.9, 2.9)
 )
@@ -607,28 +607,40 @@ x_lab <- wrap_elements(
   )
 )
 
+obs_lab <- wrap_elements(
+  full = grid::textGrob(
+    expression(bold("Number of observations")),
+    y = grid::unit(0.5, "npc"),
+    just = "centre",
+    gp = grid::gpar(fontsize = 4 * 72.27 / 25.4, fontfamily = fnt)
+  )
+)
+
 bench_fig <- wrap_plots(
-  y_lab,                # A
-  rl("Reversible"),     # B
-  p11, p12, p13,        # C D E
+  obs_lab,              # A
 
-  rl("Non-reversible"), # F
-  p21, p22, p23,        # G H I
+  y_lab,                # B
+  rl("Reversible"),     # C
+  p11, p12, p13,        # D E F
 
-  plot_spacer(),        # J
-  x_lab,                # K
+  rl("Non-reversible"), # G
+  p21, p22, p23,        # H I J
 
-  plot_spacer(),        # L
-  leg_panel,            # M
+  plot_spacer(),        # K
+  x_lab,                # L
+
+  plot_spacer(),        # M
+  leg_panel,            # N
 
   design = "
-ABCDE
-AFGHI
-#JKKK
-#LMMM
+##AAA
+BCDEF
+BGHIJ
+#KLLL
+#MNNN
 ",
   widths  = c(0.06, 0.05, 1, 1, 1),
-  heights = c(1, 1, 0.05, 0.22)
+  heights = c(0.06, 1, 1, 0.05, 0.22)
 )
 bench_fig
 ```
